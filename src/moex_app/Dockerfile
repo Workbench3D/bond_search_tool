@@ -14,6 +14,18 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get install -y libpq-dev
 
+# Установка системных сертификатов
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+# Добавление корневого сертификата MOEX
+COPY app/Russian_Trusted_Root_CA.crt \
+    /usr/local/share/ca-certificates/Russian_Trusted_Root_CA.crt
+
+# Обновление хранилища
+RUN update-ca-certificates
+
 COPY . .
 
 RUN pip3 install --upgrade pip
