@@ -501,7 +501,7 @@ class ContextStrategy:
         bond = Bond()
         async for i in bond_list.process_data():
             bonds = await bond.process_data(list_bond=i)
-            update_data(bonds=bonds)
+            await update_data(bonds=bonds)
 
         time_result = round((time() - start), 2)
         self.log.info("Время выполнения - %s", time_result)

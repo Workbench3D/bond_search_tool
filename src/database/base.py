@@ -1,6 +1,10 @@
 import os
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 
 user = os.getenv("POSTGRES_USER", default="admin")
@@ -9,8 +13,14 @@ host = os.getenv("POSTGRES_HOST", default="localhost")
 db = os.getenv("POSTGRES_DB", default="moex")
 port = os.getenv("POSTGRES_PORT", default=5432)
 
-url = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db}"
+url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{db}"
 
-engine = create_engine(url=url, echo=False)
+engine = create_async_engine(url=url, echo=False, pool_pre_ping=True)
 
-session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+session_factory = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    autocommit=False,
+    autoflush=False,
+    expire_on_commit=False,
+)

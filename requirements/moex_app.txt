@@ -5,7 +5,7 @@ aiohttp==3.9.3
 pydantic==2.6.1
 
 # driver DB
-psycopg2-binary==2.9.11
+asyncpg==0.29.0
 
 # SQLAlchemy
 SQLAlchemy==2.0.27

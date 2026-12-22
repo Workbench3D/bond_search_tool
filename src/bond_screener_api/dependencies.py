@@ -1,7 +1,7 @@
 from repositories.bond import MoexORM
 
 
-def fastapi_service(
+async def fastapi_service(
     fields: str | None = None,
     max_year_percent: int | None = None,
     min_year_percent: int | None = None,
@@ -57,7 +57,7 @@ def fastapi_service(
     between_list_level = (min_list_level, max_list_level)
     between_days_to_redemption = (min_days_to_redemption, max_days_to_redemption)
 
-    result = MoexORM.select_bonds(
+    result = await MoexORM.select_bonds(
         fields=fields_list,
         year_percent=between_year_percent,
         list_level=between_list_level,
