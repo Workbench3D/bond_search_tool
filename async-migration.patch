@@ -1,0 +1,233 @@
+diff --git a/requirements/fastapi_app.txt b/requirements/fastapi_app.txt
+index 03b3ec8..04fe2ee 100755
+--- a/requirements/fastapi_app.txt
++++ b/requirements/fastapi_app.txt
+@@ -10,7 +10,7 @@ Jinja2==3.1.3
+ pydantic==2.6.1
+ 
+ # driver DB
+-psycopg2-binary==2.9.11
++asyncpg==0.29.0
+ 
+ # SQLAlchemy
+ SQLAlchemy==2.0.27
+diff --git a/requirements/moex_app.txt b/requirements/moex_app.txt
+index 80320ba..9a4e30d 100755
+--- a/requirements/moex_app.txt
++++ b/requirements/moex_app.txt
+@@ -5,7 +5,7 @@ aiohttp==3.9.3
+ pydantic==2.6.1
+ 
+ # driver DB
+-psycopg2-binary==2.9.11
++asyncpg==0.29.0
+ 
+ # SQLAlchemy
+ SQLAlchemy==2.0.27
+\ No newline at end of file
+diff --git a/src/bond_screener_api/dependencies.py b/src/bond_screener_api/dependencies.py
+index 4ba002d..9eb4898 100644
+--- a/src/bond_screener_api/dependencies.py
++++ b/src/bond_screener_api/dependencies.py
+@@ -1,7 +1,7 @@
+ from repositories.bond import MoexORM
+ 
+ 
+-def fastapi_service(
++async def fastapi_service(
+     fields: str | None = None,
+     max_year_percent: int | None = None,
+     min_year_percent: int | None = None,
+@@ -57,7 +57,7 @@ def fastapi_service(
+     between_list_level = (min_list_level, max_list_level)
+     between_days_to_redemption = (min_days_to_redemption, max_days_to_redemption)
+ 
+-    result = MoexORM.select_bonds(
++    result = await MoexORM.select_bonds(
+         fields=fields_list,
+         year_percent=between_year_percent,
+         list_level=between_list_level,
+diff --git a/src/database/base.py b/src/database/base.py
+old mode 100755
+new mode 100644
+index 60b5a2b..ad8bc48
+--- a/src/database/base.py
++++ b/src/database/base.py
+@@ -1,6 +1,10 @@
+ import os
+-from sqlalchemy import create_engine
+-from sqlalchemy.orm import sessionmaker
++
++from sqlalchemy.ext.asyncio import (
++    AsyncSession,
++    async_sessionmaker,
++    create_async_engine,
++)
+ 
+ 
+ user = os.getenv("POSTGRES_USER", default="admin")
+@@ -9,8 +13,14 @@ host = os.getenv("POSTGRES_HOST", default="localhost")
+ db = os.getenv("POSTGRES_DB", default="moex")
+ port = os.getenv("POSTGRES_PORT", default=5432)
+ 
+-url = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db}"
++url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{db}"
+ 
+-engine = create_engine(url=url, echo=False)
++engine = create_async_engine(url=url, echo=False, pool_pre_ping=True)
+ 
+-session_factory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
++session_factory = async_sessionmaker(
++    bind=engine,
++    class_=AsyncSession,
++    autocommit=False,
++    autoflush=False,
++    expire_on_commit=False,
++)
+diff --git a/src/repositories/bond.py b/src/repositories/bond.py
+index 1924894..3e1a6a2 100755
+--- a/src/repositories/bond.py
++++ b/src/repositories/bond.py
+@@ -1,6 +1,8 @@
+ # TODO Добавление динамических фильтров к запросу по образцу
+ from abc import ABC, abstractmethod
+ 
++from sqlalchemy import select
++
+ from database.base import session_factory
+ from models.bond import MoexBonds
+ from schemas.bond import ColumnGroupModel
+@@ -24,53 +26,54 @@ class MoexORM(AbstractRepository):
+     """Класс работы с таблицей bonds"""
+ 
+     @staticmethod
+-    def insert_data(bonds: list):
+-        with session_factory() as session:
++    async def insert_data(bonds: list):
++        async with session_factory() as session:
+             moex_bond = [MoexBonds(**i) for i in bonds]
+             session.add_all(moex_bond)
+-            session.commit()
++            await session.commit()
+ 
+     @staticmethod
+-    def update_data(bonds: list):
+-        moex_bond = [MoexBonds(**i) for i in bonds]
+-        with session_factory() as session:
+-            for bond in moex_bond:
+-                existing_record = (
+-                    session.query(MoexBonds)
+-                    .filter(MoexBonds.secid == bond.secid)
+-                    .first()
+-                )
++    async def update_data(bonds: list):
++        fields_to_update = [
++            "list_level",
++            "days_to_redemption",
++            "face_value",
++            "coupon_date",
++            "coupon_percent",
++            "coupon_value",
++            "sum_coupon",
++            "sum_coupon_percent",
++            "highrisk",
++            "price",
++            "accint",
++            "accint_percent",
++            "moex_yield",
++            "year_percent",
++        ]
++
++        async with session_factory() as session:
++            secids = [bond["secid"] for bond in bonds]
++            # Один запрос вместо N (устранение N+1): загружаем все существующие записи
++            result = await session.execute(
++                select(MoexBonds).where(MoexBonds.secid.in_(secids))
++            )
++            existing_by_secid = {record.secid: record for record in result.scalars()}
++
++            for bond_data in bonds:
++                existing_record = existing_by_secid.get(bond_data["secid"])
+ 
+                 if existing_record:
+                     # Если запись найдена, обновляем ее
+-                    fields_to_update = [
+-                        "list_level",
+-                        "days_to_redemption",
+-                        "face_value",
+-                        "coupon_date",
+-                        "coupon_percent",
+-                        "coupon_value",
+-                        "sum_coupon",
+-                        "sum_coupon_percent",
+-                        "highrisk",
+-                        "price",
+-                        "accint",
+-                        "accint_percent",
+-                        "moex_yield",
+-                        "year_percent",
+-                    ]
+-
+                     for field in fields_to_update:
+-                        setattr(existing_record, field, getattr(bond, field))
+-
+-                    session.commit()
++                        setattr(existing_record, field, bond_data[field])
+                 else:
+                     # Если запись не найдена, создаем новую запись
+-                    session.add(bond)
+-                    session.commit()
++                    session.add(MoexBonds(**bond_data))
++
++            await session.commit()
+ 
+     @staticmethod
+-    def select_bonds(
++    async def select_bonds(
+         fields: list,
+         year_percent: tuple,
+         list_level: tuple,
+@@ -81,11 +84,8 @@ class MoexORM(AbstractRepository):
+         face_unit: str | None,
+         limit: int,
+     ):
+-        with session_factory() as session:
+-            query = session.query()
+-
+-            for column_name in fields:
+-                query = query.add_columns(getattr(MoexBonds, column_name))
++        async with session_factory() as session:
++            columns = [getattr(MoexBonds, column_name) for column_name in fields]
+ 
+             query_filter = [
+                 MoexBonds.year_percent.between(*year_percent),
+@@ -104,12 +104,13 @@ class MoexORM(AbstractRepository):
+                 query_filter.append(MoexBonds.face_unit == face_unit)
+ 
+             query = (
+-                query.filter(*query_filter)
++                select(*columns)
++                .filter(*query_filter)
+                 .order_by(MoexBonds.year_percent.desc())
+                 .limit(limit)
+-                .all()
+             )
++            rows = (await session.execute(query)).all()
+ 
+-        result = ColumnGroupModel(columns=fields, data=[list(i) for i in query])
++        result = ColumnGroupModel(columns=fields, data=[list(i) for i in rows])
+ 
+         return result
+diff --git a/src/services/moex.py b/src/services/moex.py
+index f6495a3..30a7948 100755
+--- a/src/services/moex.py
++++ b/src/services/moex.py
+@@ -501,7 +501,7 @@ class ContextStrategy:
+         bond = Bond()
+         async for i in bond_list.process_data():
+             bonds = await bond.process_data(list_bond=i)
+-            update_data(bonds=bonds)
++            await update_data(bonds=bonds)
+ 
+         time_result = round((time() - start), 2)
+         self.log.info("Время выполнения - %s", time_result)
